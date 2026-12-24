@@ -2927,11 +2927,14 @@ static void setup_internal_gsw(void)
 	#endif
 
 	/*Hardware reset Switch */
-
-	reg_bit_zero((void __iomem *)gpio_base_virt + 0x520, 1, 1);
-	mdelay(1);
-	reg_bit_one((void __iomem *)gpio_base_virt + 0x520, 1, 1);
-	mdelay(100);
+	/* 0x10005000 是 MT7623 的 GPIO。MT7621 沒有這個暫存器，256 MB 的機型會繞回 RAM 的 0x5000 一帶，
+	 * 512 MB 的機型直接寫進 RAM，所以只有 MT7623 才寫 */
+	if (ei_local->chip_name == MT7623_FE) {
+		reg_bit_zero((void __iomem *)gpio_base_virt + 0x520, 1, 1);
+		mdelay(1);
+		reg_bit_one((void __iomem *)gpio_base_virt + 0x520, 1, 1);
+		mdelay(100);
+	}
 
 	/* Assert MT7623 RXC reset */
 	reg_bit_one(ETHDMASYS_ETH_SW_BASE + 0x0300, 31, 1);
@@ -3074,15 +3077,17 @@ static void setup_internal_gsw(void)
 	sys_reg_write(ETHDMASYS_ETH_SW_BASE + 0x0374, 0x88);
 	sys_reg_write(ETHDMASYS_ETH_SW_BASE + 0x037c, 0x88);
 
-	/* Set GE2 driving and slew rate */
-	if (ei_local->architecture & GE2_RGMII_AN)
-		sys_reg_write((void __iomem *)gpio_base_virt + 0xf00, 0xe00);
-	else
-		sys_reg_write((void __iomem *)gpio_base_virt + 0xf00, 0xa00);
-	/* set GE2 TDSEL */
-	sys_reg_write((void __iomem *)gpio_base_virt + 0x4c0, 0x5);
-	/* set GE2 TUNE */
-	sys_reg_write((void __iomem *)gpio_base_virt + 0xed0, 0);
+	/* Set GE2 driving and slew rate（MT7623 的 GPIO，只有 MT7623 才寫，原因同上） */
+	if (ei_local->chip_name == MT7623_FE) {
+		if (ei_local->architecture & GE2_RGMII_AN)
+			sys_reg_write((void __iomem *)gpio_base_virt + 0xf00, 0xe00);
+		else
+			sys_reg_write((void __iomem *)gpio_base_virt + 0xf00, 0xa00);
+		/* set GE2 TDSEL */
+		sys_reg_write((void __iomem *)gpio_base_virt + 0x4c0, 0x5);
+		/* set GE2 TUNE */
+		sys_reg_write((void __iomem *)gpio_base_virt + 0xed0, 0);
+	}
 
 	if (ei_local->chip_name == MT7623_FE)
 		mt7530_trgmii_clock_setting(xtal_mode);
@@ -3849,22 +3854,12 @@ void fe_sw_init(void)
 		/* switch to esw */
 		sys_reg_write(ETHDMASYS_ETH_MAC_BASE + 0xC, 0x1);
 
-		/* set agpio to 5-port ephy */
-		gpio_base_virt = ioremap(GPIO_GO_BASE, 0x100);
-		reg_value = sys_reg_read(gpio_base_virt + 0xF0);
-		reg_value &= 0xE0FFFFFF;
-		sys_reg_write(gpio_base_virt + 0xF0, reg_value);
-		iounmap(gpio_base_virt);
+		/* 原本前後各有一段「agpio」設定（讀寫 GPIO_GO_BASE 0x10211800 + 0xF0），那是 MT7622 的暫存器。
+		 * MT7621 沒有，256 MB 的機型會繞回 RAM 的 0x2118F0，512 MB 的機型直接寫進 RAM；
+		 * CR6608 實測：核心程式碼每次開機都被改到，所以拿掉 */
 
 		/* set ephy to 5-port gpio mode */
 		mt7622_esw_5port_gpio();
-
-		/* set agpio to 0-port ephy */
-		gpio_base_virt = ioremap(GPIO_GO_BASE, 0x100);
-		reg_value = sys_reg_read(gpio_base_virt + 0xF0);
-		reg_value |= BITS(24, 28);
-		sys_reg_write(gpio_base_virt + 0xF0, reg_value);
-		iounmap(gpio_base_virt);
 
 		/* switch back to gmac1 */
 		sys_reg_write(ETHDMASYS_ETH_MAC_BASE + 0xC, 0x0);
